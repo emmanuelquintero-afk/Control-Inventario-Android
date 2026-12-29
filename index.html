@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Control de inventario</title>
+<meta name="claude:search" content="Control de inventario para cualquier negocio. Permite registrar productos y proveedores, anotar ventas, entradas y ajustes, ver qué reponer y la ganancia, y exportar o importar datos. Interfaz de pestañas con tablas.">
+<style>
+:root{color-scheme:light;--bg:#f3f4f6;--panel:#fff;--text:#1d232b;--line:#d0d5dc;--accent:#2b4c9b;--on:#fff;--alerta:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#14171c;--panel:#1f242b;--text:#e8ebef;--line:#3a424d;--accent:#9db8ff;--on:#111a30;--alerta:#ff9d94}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#14171c;--panel:#1f242b;--text:#e8ebef;--line:#3a424d;--accent:#9db8ff;--on:#111a30;--alerta:#ff9d94}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,sans-serif}
+main{max-width:920px;margin:auto;padding:14px}
+h1{font-size:1.35rem;margin:0 0 8px}h2{font-size:1.05rem}
+input,select,button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;min-width:0;max-width:100%}
+button{cursor:pointer}
+.p,nav .on{background:var(--accent);color:var(--on);border-color:var(--accent)}
+nav,.barra{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+label{display:grid;gap:2px;font-size:.85rem}
+.tabla{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:8px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+.mal{color:var(--alerta);font-weight:600}
+#aviso{min-height:1.4em;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1 id="titulo"></h1>
+<nav id="nav"></nav>
+<div id="recordatorio" role="alert" hidden style="border:2px solid var(--accent);background:var(--panel);border-radius:8px;padding:10px;margin:8px 0">
+<p style="margin:0 0 8px">Recuerda hacer un respaldo en configuración, así te aseguras de no perder el inventario!</p>
+<button type="button" id="irResp" class="p">Ir a configuración</button> <button type="button" id="cerrarResp">Entendido</button>
+</div>
+<div id="aviso" role="status"></div>
+<div id="vista"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let d={negocio:'Mi negocio',p:[],h:[]};
+try{const g=JSON.parse(localStorage.getItem('negocio-v1'));if(g&&Array.isArray(g.p))d=g}catch(e){}
+let tab='Resumen',edit=null,busca='',orden='nombre';
+const campos={codigo:'Código',nombre:'Nombre',categoria:'Categoría',proveedor:'Proveedor',unidad:'Unidad',stock:'Existencia',min:'Stock mínimo',costo:'Costo',precio:'Precio de venta'};
+const numericos=['stock','min','costo','precio'];
+const dinero=n=>'$'+n.toLocaleString('es',{minimumFractionDigits:2,maximumFractionDigits:2});
+const r2=n=>Math.round(n*100)/100;
+function el(t,x,c){const e=document.createElement(t);if(x!==undefined)e.textContent=x;if(c)e.className=c;return e}
+function btn(x,f,c){const b=el('button',x,c);b.type='button';b.onclick=f;return b}
+function aviso(x){$('aviso').textContent=x}
+function guardar(){try{localStorage.setItem('negocio-v1',JSON.stringify(d))}catch(e){aviso('No se pudo guardar en este navegador.')}}
+function tabla(cab,filas){const w=el('div',undefined,'tabla'),t=el('table'),h=t.insertRow();cab.forEach(c=>h.append(el('th',c)));filas.forEach(f=>{const r=t.insertRow();f.forEach(c=>{const td=r.insertCell();if(c instanceof Node)td.append(c);else td.textContent=c})});w.append(t);return filas.length?w:el('p','Todavía no hay datos.')}
+function ir(t){tab=t;edit=null;aviso('');pintar()}
+
+function resumen(v){
+  const bajos=d.p.filter(x=>x.stock<=x.min),mes=new Date().toISOString().slice(0,7);
+  const ventas=d.h.filter(m=>m.tipo==='Venta'&&m.fecha.startsWith(mes));
+  v.append(tabla(['Indicador','Valor'],[
+    ['Productos',d.p.length],['Por reponer',bajos.length],
+    ['Inventario al costo',dinero(d.p.reduce((s,x)=>s+x.stock*x.costo,0))],
+    ['Ventas del mes',dinero(ventas.reduce((s,m)=>s+m.total,0))],
+    ['Ganancia bruta del mes',dinero(ventas.reduce((s,m)=>s+m.total-m.costo,0))]]));
+  v.append(el('h2','Por reponer'),tabla(['Producto','Hay','Mínimo','Proveedor'],bajos.map(x=>[x.nombre,el('span',x.stock+' '+x.unidad,'mal'),x.min,x.proveedor])));
+  const tot={};ventas.forEach(m=>tot[m.nombre]=r2((tot[m.nombre]||0)+m.cant));
+  v.append(el('h2','Más vendidos del mes'),tabla(['Producto','Cantidad'],Object.entries(tot).sort((a,b)=>b[1]-a[1]).slice(0,5)));
+}
+function productos(v){
+  const barra=el('div',undefined,'barra'),q=el('input'),s=el('select'),lista=el('div');
+  q.type='search';q.placeholder='Buscar producto';q.value=busca;q.setAttribute('aria-label','Buscar');
+  [['nombre','Ordenar por nombre'],['categoria','Por categoría'],['stock','Por existencia']].forEach(o=>s.add(new Option(o[1],o[0])));s.value=orden;s.setAttribute('aria-label','Orden');
+  const llenar=()=>{
+    const f=d.p.filter(x=>[x.codigo,x.nombre,x.categoria,x.proveedor].join(' ').toLowerCase().includes(busca.toLowerCase()))
+      .sort((a,b)=>orden==='stock'?a.stock-b.stock:a[orden].localeCompare(b[orden]));
+    lista.replaceChildren(tabla(['Producto','Existencia','Precio','Categoría','Código',''],f.map(x=>{
+      let seguro=false;const acc=el('span');
+      const del=btn('Eliminar',()=>{if(!seguro){seguro=true;del.textContent='Confirmar';return}d.p=d.p.filter(y=>y!==x);guardar();pintar()});
+      acc.append(btn('Editar',()=>{edit=x;pintar();scrollTo(0,0)}),' ',del);
+      return [x.nombre,el('span',x.stock+' '+x.unidad,x.stock<=x.min?'mal':''),dinero(x.precio),x.categoria,x.codigo,acc];
+    })));
+  };
+  q.oninput=()=>{busca=q.value;llenar()};s.onchange=()=>{orden=s.value;llenar()};
+  barra.append(btn('Nuevo producto',()=>{edit={};pintar()},'p'),q,s);
+  if(edit){
+    const f=el('form');
+    Object.entries(campos).forEach(([k,t])=>{const l=el('label',t),i=el('input');i.name=k;if(numericos.includes(k)){i.type='number';i.min=0;i.step='any'}i.required=k==='nombre'||numericos.includes(k);i.value=edit[k]??(k==='unidad'?'pza':'');l.append(i);f.append(l)});
+    f.append(el('button','Guardar producto','p'),btn('Cancelar',()=>{edit=null;pintar()}));
+    f.onsubmit=e=>{e.preventDefault();const n={};for(const k in campos){const val=f.elements[k].value.trim();n[k]=numericos.includes(k)?Number(val):val}
+      if(n.codigo&&d.p.some(x=>x!==edit&&x.codigo===n.codigo)){aviso('Ya existe el código '+n.codigo+'.');return}
+      if(edit.id)Object.assign(edit,n);else d.p.push({id:Date.now(),...n});
+      edit=null;guardar();aviso('Producto guardado.');pintar()};
+    v.append(f);
+  }
+  v.append(barra,lista);llenar();
+}
+function movimientos(v){
+  if(!d.p.length){v.append(el('p','Primero agrega productos en la pestaña Productos.'));return}
+  const f=el('form'),tipo=el('select'),prod=el('select'),cant=el('input');
+  ['Venta','Entrada','Ajuste'].forEach(t=>tipo.add(new Option(t)));
+  d.p.forEach(x=>prod.add(new Option(x.nombre+' ('+x.stock+' '+x.unidad+')',x.id)));
+  cant.type='number';cant.step='any';cant.required=true;
+  [['Tipo',tipo],['Producto',prod],['Cantidad (en ajuste, negativa resta)',cant]].forEach(([t,c])=>{const l=el('label',t);l.append(c);f.append(l)});
+  f.append(el('button','Registrar','p'));
+  f.onsubmit=e=>{e.preventDefault();const x=d.p.find(p=>p.id==prod.value),n=Number(cant.value),t=tipo.value;
+    if(!n||(t!=='Ajuste'&&n<0)){aviso('Escribe una cantidad válida.');return}
+    const nuevo=r2(x.stock+(t==='Venta'?-n:n));
+    if(nuevo<0){aviso('No alcanza: hay '+x.stock+' '+x.unidad+'.');return}
+    x.stock=nuevo;d.h.unshift({fecha:new Date().toISOString(),tipo:t,nombre:x.nombre,cant:n,total:t==='Venta'?r2(n*x.precio):0,costo:t==='Venta'?r2(n*x.costo):0});
+    guardar();pintar();aviso(t+' registrada: '+x.nombre+'.')};
+  v.append(f,el('h2','Historial'),tabla(['Fecha','Tipo','Producto','Cantidad','Importe'],d.h.slice(0,100).map(m=>[new Date(m.fecha).toLocaleString('es'),m.tipo,m.nombre,m.cant,m.total?dinero(m.total):''])));
+}
+function ajustes(v){
+  const l=el('label','Nombre del negocio'),n=el('input');n.value=d.negocio;n.onchange=()=>{d.negocio=n.value.trim()||'Mi negocio';guardar();pintar()};l.append(n);v.append(l);
+  const barra=el('div',undefined,'barra');
+  const bajar=(nombre,data,tipo)=>{const u=URL.createObjectURL(new Blob([data],{type:tipo})),k=el('a');k.href=u;k.download=nombre;document.body.append(k);k.click();k.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);aviso('Archivo generado: '+nombre+'. Revisa tu carpeta de descargas.')};
+  const celda=c=>{let s=String(c);if(/^[=+\-@]/.test(s)&&isNaN(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const nombre=()=>(d.negocio.replace(/[^\p{L}\p{N}]+/gu,'-')||'negocio')+'-'+new Date().toISOString().slice(0,10)+'.inv';
+  const texto=el('textarea');texto.rows=4;texto.style.width='100%';texto.setAttribute('aria-label','Texto del respaldo');
+  barra.append(btn('Exportar respaldo (.inv)',()=>bajar(nombre(),JSON.stringify(d),'application/octet-stream'),'p'),
+    btn('Exportar a Excel (CSV)',()=>bajar('inventario.csv','\ufeff'+[Object.values(campos),...d.p.map(x=>Object.keys(campos).map(k=>x[k]))].map(f=>f.map(celda).join(',')).join('\r\n'),'text/csv')),
+    btn('Copiar respaldo como texto',()=>{texto.value=JSON.stringify(d);texto.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}aviso(ok?'Respaldo copiado.':'Copia a mano el texto del cuadro.')}));
+  const restaurar=t=>{try{const g=JSON.parse(t);if(!Array.isArray(g.p)||!Array.isArray(g.h))throw 0;g.negocio=String(g.negocio||'Mi negocio');d=g;guardar();ir('Resumen');aviso('Respaldo restaurado.')}catch(e){aviso('Ese respaldo no es válido.')}};
+  const a=el('input');a.type='file';
+  a.onchange=async()=>{if(a.files[0])restaurar(await a.files[0].text())};
+  const r=el('label','Importar respaldo .inv (reemplaza los datos actuales)');r.append(a);
+  v.append(barra,r,el('p','Si tu app no permite archivos: copia el respaldo como texto, o pégalo aquí para restaurarlo.'),texto,btn('Restaurar desde texto',()=>restaurar(texto.value)));
+}
+const vistas={Resumen:resumen,Productos:productos,Movimientos:movimientos,Configuración:ajustes};
+function pintar(){
+  $('titulo').textContent=d.negocio;
+  $('nav').replaceChildren(...Object.keys(vistas).map(t=>btn(t,()=>ir(t),t===tab?'on':'')));
+  $('vista').replaceChildren();vistas[tab]($('vista'));
+}
+pintar();
+const CADA_HORAS=24;
+let ultimo=0;
+try{ultimo=Number(localStorage.getItem('negocio-aviso'))||0}catch(e){}
+function revisar(){if(d.p.length&&Date.now()-ultimo>=CADA_HORAS*3600000)$('recordatorio').hidden=false}
+function ocultar(){$('recordatorio').hidden=true;ultimo=Date.now();try{localStorage.setItem('negocio-aviso',ultimo)}catch(e){}}
+$('cerrarResp').onclick=ocultar;
+$('irResp').onclick=()=>{ocultar();ir('Configuración')};
+revisar();setInterval(revisar,60000);
+</script>
+</body>
+</html>
